@@ -17,7 +17,7 @@ or later (v0.15.0+ recommended), as v0.5.0. No API, CRD or RBAC change.
   installs v0.30.0's CRDs, and v0.5.0 runs against a live v0.30.0.
 
 ### Dependencies
-- Go toolchain **1.26.11**, matching the builder image (#89): security fixes to cgo,
+- Go toolchain **1.26.11** (#93), now matching the builder image: security fixes to cgo,
   the go command, the compiler, the linker and `net/http`. #89 moved only the image,
   so CI had kept testing with 1.26.10.
 - **Cluster API v1.14.4** (from v1.14.3) and the Kubernetes libraries **v0.36.7** (from
