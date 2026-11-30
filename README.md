@@ -40,9 +40,10 @@ keeps this codebase license-clean against KubeSwift's AGPL-3.0 core. See
 | v0.2.x | v1beta2 | v1.13 | v0.13.x–v0.16.x |
 
 The KubeSwift column for v0.3.x through v0.5.x is checked against the KubeSwift API up to
-v0.22.0 (CRDs, admission and changelog; the SwiftGuest and SwiftSeedProfile APIs are
-unchanged from v0.16.2 to v0.22.0), and the e2e suite runs against v0.22.0's CRDs; not
-yet against a live KubeSwift controller.
+v0.30.0 (CRDs, admission and changelog; since v0.16.2 the SwiftGuest API only gained
+optional fields and the SwiftSeedProfile API is unchanged), and the e2e suite runs against
+v0.30.0's CRDs. v0.5.0 also runs against a live KubeSwift v0.30.0 on a development
+management cluster.
 
 ## Install (clusterctl)
 
