@@ -4,7 +4,10 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project aims to
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v0.5.1] — 2026-11-30
+
+Built against **Cluster API v1.14.4** (v1beta2 contract). Requires KubeSwift v0.13.12
+or later (v0.15.0+ recommended), as v0.5.0. No API, CRD or RBAC change.
 
 ### Compatibility
 - Checked against **KubeSwift v0.30.0**. Since v0.22.0 the SwiftGuest API only gained
@@ -17,6 +20,22 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Go toolchain **1.26.11**, matching the builder image (#89): security fixes to cgo,
   the go command, the compiler, the linker and `net/http`. #89 moved only the image,
   so CI had kept testing with 1.26.10.
+- **Cluster API v1.14.4** (from v1.14.3) and the Kubernetes libraries **v0.36.7** (from
+  v0.36.6) (#92). Cluster API's fixes in v1.14.4 are in its own controllers,
+  clusterctl and ClusterCache, none of which the provider imports; upgrade Cluster API
+  itself to get them. The e2e suite now installs Cluster API v1.14.4.
+
+### Upgrade
+- **From v0.5.0 or v0.4.x:** upgrade in place (same `capks-system` namespace, same
+  v1beta2 contract):
+
+  ```bash
+  clusterctl upgrade apply --infrastructure capks-system/kubeswift-io:v0.5.1
+  ```
+
+  From v0.4.x this also brings v0.5.0's `interfaces` field and its admission rules
+  (additive; existing machines are unaffected).
+- **From v0.3.x or earlier:** see the v0.4.0 notes below.
 
 ## [v0.5.0] — 2026-11-04
 
