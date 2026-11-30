@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project aims to
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Compatibility
+- Checked against **KubeSwift v0.30.0**. Since v0.22.0 the SwiftGuest API only gained
+  optional fields (`nestedVirtualization`, `cloneFromSnapshot.memoryRestoreMode`,
+  `status.hotplugVolumes`); the SwiftSeedProfile API, the SwiftGuest webhook and the
+  launcher pod's `swift.kubeswift.io/pool` label are unchanged. The e2e suite now
+  installs v0.30.0's CRDs, and v0.5.0 runs against a live v0.30.0.
+
+### Dependencies
+- Go toolchain **1.26.11**, matching the builder image (#89): security fixes to cgo,
+  the go command, the compiler, the linker and `net/http`. #89 moved only the image,
+  so CI had kept testing with 1.26.10.
+
 ## [v0.5.0] — 2026-11-04
 
 Built against **Cluster API v1.14.3** (v1beta2 contract). Requires KubeSwift v0.13.12
