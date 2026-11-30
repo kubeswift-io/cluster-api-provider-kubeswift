@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project aims to
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Dependencies
+- **Built against Cluster API v1.15** (currently v1.15.0-rc.0; moves to the GA tag
+  before release), with the versions it pins: controller-runtime **v0.25.3** (from
+  v0.24.1) and the Kubernetes libraries **v0.37.2** (from v0.36.7); envtest now runs
+  Kubernetes 1.37. controller-tools **v0.23.0** (from v0.17.2), as Cluster API uses;
+  the generated CRDs change only in their `controller-gen.kubebuilder.io/version`
+  annotation. No code change was needed: the provider uses none of the packages
+  v1.15 removes or moves, and only the v1beta2 API and contract.
+
 ## [v0.5.1] — 2026-11-30
 
 Built against **Cluster API v1.14.4** (v1beta2 contract). Requires KubeSwift v0.13.12
