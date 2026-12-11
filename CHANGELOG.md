@@ -27,6 +27,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   restart's window, before the default route came back, matched every address and
   took the NAT one. It now waits for the default route too.
 
+### Dependencies
+- **Built against Cluster API v1.15.0**, with the versions it pins: controller-runtime
+  **v0.25.3** (from v0.24.1) and the Kubernetes libraries **v0.37.3** (from v0.36.7);
+  envtest now runs Kubernetes 1.37. controller-tools **v0.23.0** (from v0.17.2), as
+  Cluster API uses; the generated CRDs change only in their
+  `controller-gen.kubebuilder.io/version` annotation. No code change was needed: the
+  provider uses none of the packages v1.15 removes or moves, and only the v1beta2 API
+  and contract. The e2e suite now installs Cluster API v1.15.0.
+
 ## [v0.5.1] — 2026-11-30
 
 Built against **Cluster API v1.14.4** (v1beta2 contract). Requires KubeSwift v0.13.12
