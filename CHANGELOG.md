@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project aims to
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `backend.swiftGuest.guestAgent.enabled` on KubeSwiftMachine(Template): enables
+  KubeSwift's in-guest agent on the machine's SwiftGuest (`spec.guestAgent`). The
+  node's bootstrap must install it from the seed disk; the `tenant-csi` flavor does.
+  Unset renders the SwiftGuest exactly as before.
+- `tenant-csi` cluster template flavor: `multi-node` plus KubeSwift's tenant CSI
+  driver `csi.kubeswift.io`. Workload-cluster PersistentVolumes come from the
+  management cluster's storage, hot-plugged into the node VM. It installs the guest
+  agent on every machine, runs the driver's controller plugin in the cluster's
+  namespace (its Role: PVCs and SwiftVolumeAttachments there, SwiftGuests read),
+  and installs the node plugin and a default `kubeswift` StorageClass in the
+  workload cluster with a ClusterResourceSet. Needs KubeSwift with volume hotplug
+  enabled and the `kubeswift-csi` image (the first KubeSwift release after v0.30.2).
+
+### Fixed
+- `multi-node` flavor: a node could register with its node-local NAT address
+  instead of its routable one. The bootstrap restarts systemd-networkd and then looks
+  for the address that is not on the default-route interface; a lookup inside the
+  restart's window, before the default route came back, matched every address and
+  took the NAT one. It now waits for the default route too.
+
 ## [v0.5.1] — 2026-11-30
 
 Built against **Cluster API v1.14.4** (v1beta2 contract). Requires KubeSwift v0.13.12

@@ -1,0 +1,486 @@
+# clusterctl cluster template — KubeSwift multi-node with the tenant CSI driver.
+# Use: clusterctl generate cluster NAME --infrastructure kubeswift-io --flavor tenant-csi \
+#        --kubernetes-version v1.34.0 --control-plane-machine-count 1 --worker-machine-count 2
+#
+# The multi-node flavor (see cluster-template-multi-node.yaml for the network
+# notes), plus persistent volumes for the workload cluster from the
+# management (infrastructure) cluster's storage, through KubeSwift's tenant CSI
+# driver csi.kubeswift.io (KubeSwift docs/storage/tenant-csi.md):
+#   - every machine enables KubeSwift's guest agent (backend.swiftGuest.guestAgent)
+#     and installs it from the seed disk in preKubeadmCommands. The driver
+#     detaches a volume only once the agent says the disk is no longer in use.
+#   - the CSI controller plugin runs in ${NAMESPACE} next to the guests, with the
+#     CSI sidecars watching the workload cluster through ${CLUSTER_NAME}-kubeconfig.
+#     Its ServiceAccount may only create and delete PVCs and
+#     SwiftVolumeAttachments in ${NAMESPACE} and read SwiftGuests.
+#   - a ClusterResourceSet installs the node plugin and a default StorageClass
+#     `kubeswift` in the workload cluster.
+#
+# Variables (beyond the multi-node flavor):
+#   KUBESWIFT_CSI_IMAGE         — ghcr.io/kubeswift-io/kubeswift/kubeswift-csi:<KubeSwift version>
+#   KUBESWIFT_CSI_STORAGE_CLASS — management-cluster StorageClass for the volumes;
+#                                 it must provision Block volumes through CSI
+#   KUBESWIFT_CSI_ACCESS_MODE   — ReadWriteOnce (default) or ReadWriteMany
+#
+# Prereqs: the multi-node flavor's, plus KubeSwift with volume hotplug enabled
+# (chart value swiftGuest.volumeHotplug.enabled=true) and Cloud Hypervisor guests.
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  name: ${CLUSTER_NAME}
+  namespace: ${NAMESPACE}
+  labels:
+    csi.kubeswift.io/tenant-csi: ${CLUSTER_NAME}
+spec:
+  clusterNetwork:
+    # Must not overlap the management cluster's pod/service CIDRs or the guest NAT range.
+    pods: { cidrBlocks: ["${POD_CIDR:=172.20.0.0/16}"] }
+    services: { cidrBlocks: ["${SERVICE_CIDR:=172.21.0.0/16}"] }
+  controlPlaneRef:
+    apiGroup: controlplane.cluster.x-k8s.io
+    kind: KubeadmControlPlane
+    name: ${CLUSTER_NAME}-control-plane
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: KubeSwiftCluster
+    name: ${CLUSTER_NAME}
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: KubeSwiftCluster
+metadata:
+  name: ${CLUSTER_NAME}
+  namespace: ${NAMESPACE}
+spec:
+  endpoint:
+    mode: Service
+    service: { type: ClusterIP, port: 6443 }
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: KubeadmControlPlane
+metadata:
+  name: ${CLUSTER_NAME}-control-plane
+  namespace: ${NAMESPACE}
+spec:
+  replicas: ${CONTROL_PLANE_MACHINE_COUNT}
+  version: ${KUBERNETES_VERSION}
+  machineTemplate:
+    spec:
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: KubeSwiftMachineTemplate
+        name: ${CLUSTER_NAME}-control-plane
+  kubeadmConfigSpec:
+    # No cloud-provider: the provider sets each Node's providerID by patching it.
+    initConfiguration:
+      nodeRegistration: { criSocket: unix:///run/containerd/containerd.sock }
+    joinConfiguration:
+      nodeRegistration: { criSocket: unix:///run/containerd/containerd.sock }
+    preKubeadmCommands:
+      # KubeSwift's guest agent: KubeSwift drops the binary on the seed disk
+      # (backend.swiftGuest.guestAgent); install it and start it.
+      - |
+        mkdir -p /mnt/cidata
+        mount -o ro /dev/disk/by-label/cidata /mnt/cidata
+        install -m0755 /mnt/cidata/kubeswift-guest-agent /usr/local/bin/kubeswift-guest-agent
+        umount /mnt/cidata
+        printf '[Unit]\nDescription=KubeSwift guest agent (vsock)\n[Service]\nExecStart=/usr/local/bin/kubeswift-guest-agent\nRestart=always\nRestartSec=2\n[Install]\nWantedBy=multi-user.target\n' \
+          > /etc/systemd/system/kubeswift-guest-agent.service
+        systemctl daemon-reload
+        systemctl enable --now kubeswift-guest-agent
+      # Bring up any NIC that has no IPv4 yet (the secondary attached by
+      # nodeNetworkRef). UseRoutes=false / UseDNS=false keep the default route and
+      # resolver on the NAT primary — the secondary is a datapath, not an exit.
+      - |
+        for IF in $$(ls /sys/class/net | grep -E '^(en|eth)'); do
+          if [ "$$(ip -4 -o addr show dev $$IF 2>/dev/null | grep -c inet)" = 0 ]; then
+            ip link set $$IF up
+            printf '[Match]\nName=%s\n[Network]\nDHCP=ipv4\n[DHCPv4]\nUseRoutes=false\nUseDNS=false\n' \
+              "$$IF" > /etc/systemd/network/60-$$IF.network
+          fi
+        done
+        systemctl enable systemd-networkd 2>/dev/null || true
+        systemctl restart systemd-networkd 2>/dev/null || true
+      # The routable node IP is the global IPv4 that is NOT on the default-route
+      # interface (that one is the NAT primary). Wait for its DHCP lease, then pin
+      # kubelet --node-ip to it and stash it for the postKubeadm apiserver patch.
+      # Wait for the default route as well: the networkd restart above briefly
+      # drops it, and with no default-route interface the filter matches every
+      # address, so the NAT one would be taken.
+      - |
+        for i in $$(seq 1 45); do
+          DEFIF=$$(ip -4 route show default | awk '{print $$5; exit}')
+          NIP=$$(ip -4 -o addr show scope global | awk -v d="$$DEFIF" '$$2 != d {print $$4}' \
+                 | cut -d/ -f1 | head -1)
+          [ -n "$$DEFIF" ] && [ -n "$$NIP" ] && break
+          sleep 2
+        done
+        if [ -z "$$NIP" ]; then
+          echo "kubeswift: no secondary node IP found; check nodeNetworkRef and its NAD IPAM" >&2
+          exit 1
+        fi
+        echo "KUBELET_EXTRA_ARGS=--node-ip=$$NIP" > /etc/default/kubelet
+        echo "nodeip=$$NIP" > /run/kubeswift-nodeip
+    postKubeadmCommands:
+      # kubeadm defaulted --advertise-address to the NAT primary (the default
+      # route). Re-point it at the routable node IP so the kubernetes.default
+      # endpoint is reachable from other nodes.
+      - |
+        NIP=$$(sed -n 's/^nodeip=//p' /run/kubeswift-nodeip 2>/dev/null | head -1)
+        if [ -n "$$NIP" ] && [ -f /etc/kubernetes/manifests/kube-apiserver.yaml ]; then
+          sed -i "s#--advertise-address=[0-9.]*#--advertise-address=$$NIP#" \
+            /etc/kubernetes/manifests/kube-apiserver.yaml
+        fi
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: KubeSwiftMachineTemplate
+metadata:
+  name: ${CLUSTER_NAME}-control-plane
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      backend:
+        type: SwiftGuest
+        swiftGuest:
+          imageRef: ${KUBESWIFT_IMAGE:=ubuntu-noble}
+          guestClassRef: ${KUBESWIFT_CONTROL_PLANE_CLASS:=capi-controlplane}
+          nodeNetworkRef: ${KUBESWIFT_CONTROL_PLANE_NETWORK}
+          guestAgent: { enabled: true }
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineDeployment
+metadata:
+  name: ${CLUSTER_NAME}-md-0
+  namespace: ${NAMESPACE}
+spec:
+  clusterName: ${CLUSTER_NAME}
+  replicas: ${WORKER_MACHINE_COUNT}
+  selector:
+    matchLabels: {}
+  template:
+    spec:
+      clusterName: ${CLUSTER_NAME}
+      version: ${KUBERNETES_VERSION}
+      bootstrap:
+        configRef:
+          apiGroup: bootstrap.cluster.x-k8s.io
+          kind: KubeadmConfigTemplate
+          name: ${CLUSTER_NAME}-md-0
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: KubeSwiftMachineTemplate
+        name: ${CLUSTER_NAME}-md-0
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: KubeSwiftMachineTemplate
+metadata:
+  name: ${CLUSTER_NAME}-md-0
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      backend:
+        type: SwiftGuest
+        swiftGuest:
+          imageRef: ${KUBESWIFT_IMAGE:=ubuntu-noble}
+          guestClassRef: ${KUBESWIFT_WORKER_CLASS:=capi-worker}
+          nodeNetworkRef: ${KUBESWIFT_WORKER_NETWORK}
+          guestAgent: { enabled: true }
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KubeadmConfigTemplate
+metadata:
+  name: ${CLUSTER_NAME}-md-0
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      joinConfiguration:
+        nodeRegistration: { criSocket: unix:///run/containerd/containerd.sock }
+      preKubeadmCommands:
+        # KubeSwift's guest agent: KubeSwift drops the binary on the seed disk
+        # (backend.swiftGuest.guestAgent); install it and start it.
+        - |
+          mkdir -p /mnt/cidata
+          mount -o ro /dev/disk/by-label/cidata /mnt/cidata
+          install -m0755 /mnt/cidata/kubeswift-guest-agent /usr/local/bin/kubeswift-guest-agent
+          umount /mnt/cidata
+          printf '[Unit]\nDescription=KubeSwift guest agent (vsock)\n[Service]\nExecStart=/usr/local/bin/kubeswift-guest-agent\nRestart=always\nRestartSec=2\n[Install]\nWantedBy=multi-user.target\n' \
+            > /etc/systemd/system/kubeswift-guest-agent.service
+          systemctl daemon-reload
+          systemctl enable --now kubeswift-guest-agent
+        # Same secondary-NIC bring-up as the control plane.
+        - |
+          for IF in $$(ls /sys/class/net | grep -E '^(en|eth)'); do
+            if [ "$$(ip -4 -o addr show dev $$IF 2>/dev/null | grep -c inet)" = 0 ]; then
+              ip link set $$IF up
+              printf '[Match]\nName=%s\n[Network]\nDHCP=ipv4\n[DHCPv4]\nUseRoutes=false\nUseDNS=false\n' \
+                "$$IF" > /etc/systemd/network/60-$$IF.network
+            fi
+          done
+          systemctl enable systemd-networkd 2>/dev/null || true
+          systemctl restart systemd-networkd 2>/dev/null || true
+        # Workers only need --node-ip; there is no apiserver manifest to patch.
+        - |
+          for i in $$(seq 1 45); do
+            DEFIF=$$(ip -4 route show default | awk '{print $$5; exit}')
+            NIP=$$(ip -4 -o addr show scope global | awk -v d="$$DEFIF" '$$2 != d {print $$4}' \
+                   | cut -d/ -f1 | head -1)
+            [ -n "$$DEFIF" ] && [ -n "$$NIP" ] && break
+            sleep 2
+          done
+          if [ -z "$$NIP" ]; then
+            echo "kubeswift: no secondary node IP found; check nodeNetworkRef and its NAD IPAM" >&2
+            exit 1
+          fi
+          echo "KUBELET_EXTRA_ARGS=--node-ip=$$NIP" > /etc/default/kubelet
+---
+# ---- tenant CSI driver: controller plugin, in the management cluster ----
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${CLUSTER_NAME}-csi-controller
+  namespace: ${NAMESPACE}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${CLUSTER_NAME}-csi-controller
+  namespace: ${NAMESPACE}
+rules:
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "create", "delete"]
+  - apiGroups: ["swift.kubeswift.io"]
+    resources: ["swiftvolumeattachments"]
+    verbs: ["get", "list", "create", "delete"]
+  - apiGroups: ["swift.kubeswift.io"]
+    resources: ["swiftguests"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${CLUSTER_NAME}-csi-controller
+  namespace: ${NAMESPACE}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${CLUSTER_NAME}-csi-controller
+subjects:
+  - kind: ServiceAccount
+    name: ${CLUSTER_NAME}-csi-controller
+    namespace: ${NAMESPACE}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${CLUSTER_NAME}-csi-controller
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/name: ${CLUSTER_NAME}-csi-controller
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ${CLUSTER_NAME}-csi-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ${CLUSTER_NAME}-csi-controller
+    spec:
+      serviceAccountName: ${CLUSTER_NAME}-csi-controller
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: csi-provisioner
+          image: registry.k8s.io/sig-storage/csi-provisioner:v5.3.0
+          args:
+            - --csi-address=/csi/csi.sock
+            - --kubeconfig=/etc/tenant/value
+            - --leader-election
+            - --leader-election-namespace=kube-system
+            - --timeout=60s
+          securityContext: &hardened
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts: &mounts
+            - name: socket
+              mountPath: /csi
+            - name: tenant-kubeconfig
+              mountPath: /etc/tenant
+              readOnly: true
+        - name: csi-attacher
+          image: registry.k8s.io/sig-storage/csi-attacher:v4.9.0
+          args:
+            - --csi-address=/csi/csi.sock
+            - --kubeconfig=/etc/tenant/value
+            - --leader-election
+            - --leader-election-namespace=kube-system
+            - --timeout=60s
+          securityContext: *hardened
+          volumeMounts: *mounts
+        - name: driver
+          image: ${KUBESWIFT_CSI_IMAGE}
+          args:
+            - --mode=controller
+            - --endpoint=unix:///csi/csi.sock
+            - --cluster=${CLUSTER_NAME}
+            - --tenant-kubeconfig=/etc/tenant/value
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          securityContext: *hardened
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts: *mounts
+      volumes:
+        - name: socket
+          emptyDir: {}
+        - name: tenant-kubeconfig
+          secret:
+            secretName: ${CLUSTER_NAME}-kubeconfig
+---
+# ---- tenant CSI driver: node plugin + StorageClass, into the workload cluster ----
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${CLUSTER_NAME}-kubeswift-csi
+  namespace: ${NAMESPACE}
+data:
+  kubeswift-csi-node.yaml: |
+    apiVersion: storage.k8s.io/v1
+    kind: CSIDriver
+    metadata:
+      name: csi.kubeswift.io
+    spec:
+      attachRequired: true
+      podInfoOnMount: false
+      volumeLifecycleModes: ["Persistent"]
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: kubeswift-csi-node
+      namespace: kube-system
+    ---
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: kubeswift-csi-node
+      namespace: kube-system
+      labels:
+        app.kubernetes.io/name: kubeswift-csi-node
+    spec:
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: kubeswift-csi-node
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: kubeswift-csi-node
+        spec:
+          serviceAccountName: kubeswift-csi-node
+          automountServiceAccountToken: false
+          priorityClassName: system-node-critical
+          tolerations:
+            - operator: Exists
+          containers:
+            - name: node-driver-registrar
+              image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.14.0
+              args:
+                - --csi-address=/csi/csi.sock
+                - --kubelet-registration-path=/var/lib/kubelet/plugins/csi.kubeswift.io/csi.sock
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: plugin-dir
+                  mountPath: /csi
+                - name: registration-dir
+                  mountPath: /registration
+            - name: driver
+              image: ${KUBESWIFT_CSI_IMAGE}
+              args:
+                - --mode=node
+                - --endpoint=unix:///csi/csi.sock
+              env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
+              securityContext:
+                privileged: true
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 256Mi
+              volumeMounts:
+                - name: plugin-dir
+                  mountPath: /csi
+                - name: kubelet-dir
+                  mountPath: /var/lib/kubelet
+                  mountPropagation: Bidirectional
+                - name: dev
+                  mountPath: /dev
+          volumes:
+            - name: plugin-dir
+              hostPath:
+                path: /var/lib/kubelet/plugins/csi.kubeswift.io
+                type: DirectoryOrCreate
+            - name: registration-dir
+              hostPath:
+                path: /var/lib/kubelet/plugins_registry
+                type: Directory
+            - name: kubelet-dir
+              hostPath:
+                path: /var/lib/kubelet
+                type: Directory
+            - name: dev
+              hostPath:
+                path: /dev
+                type: Directory
+  kubeswift-csi-storageclass.yaml: |
+    apiVersion: storage.k8s.io/v1
+    kind: StorageClass
+    metadata:
+      name: kubeswift
+      annotations:
+        storageclass.kubernetes.io/is-default-class: "true"
+    provisioner: csi.kubeswift.io
+    reclaimPolicy: Delete
+    volumeBindingMode: WaitForFirstConsumer
+    parameters:
+      infraStorageClass: ${KUBESWIFT_CSI_STORAGE_CLASS}
+      infraAccessMode: ${KUBESWIFT_CSI_ACCESS_MODE:=ReadWriteOnce}
+      csi.storage.k8s.io/fstype: ext4
+---
+apiVersion: addons.cluster.x-k8s.io/v1beta2
+kind: ClusterResourceSet
+metadata:
+  name: ${CLUSTER_NAME}-kubeswift-csi
+  namespace: ${NAMESPACE}
+spec:
+  strategy: ApplyOnce
+  clusterSelector:
+    matchLabels:
+      csi.kubeswift.io/tenant-csi: ${CLUSTER_NAME}
+  resources:
+    - kind: ConfigMap
+      name: ${CLUSTER_NAME}-kubeswift-csi

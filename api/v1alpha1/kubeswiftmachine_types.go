@@ -139,6 +139,23 @@ type SwiftGuestBackend struct {
 	// controller-created root-disk PVC only.
 	// +optional
 	StorageClassName string `json:"storageClassName,omitempty"`
+
+	// guestAgent enables KubeSwift's in-guest agent on this machine's VM
+	// (SwiftGuest spec.guestAgent). KubeSwift adds a vsock device and drops the
+	// agent binary onto the NoCloud seed disk; the node's bootstrap must install
+	// and start it (the tenant-csi template flavor does, in preKubeadmCommands).
+	//
+	// The KubeSwift tenant CSI driver (csi.kubeswift.io) needs it: a volume is
+	// detached from a node only once the agent reports the disk no longer in use.
+	// +optional
+	GuestAgent *SwiftGuestAgent `json:"guestAgent,omitempty"`
+}
+
+// SwiftGuestAgent configures KubeSwift's in-guest agent.
+type SwiftGuestAgent struct {
+	// enabled turns the agent on.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
 }
 
 // SwiftGuestInterface is one NIC of a SwiftGuest-backed machine.

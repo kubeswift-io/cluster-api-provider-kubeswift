@@ -136,6 +136,33 @@ On a single-control-plane cluster, pods scheduled on the control plane can hit a
 service hairpin reaching the apiserver — see
 [single-control-plane-hairpin.md](docs/operations/single-control-plane-hairpin.md).
 
+### Persistent volumes (tenant CSI)
+
+The `tenant-csi` flavor is `multi-node` plus KubeSwift's tenant CSI driver
+(`csi.kubeswift.io`): workload-cluster PersistentVolumes backed by the management
+cluster's storage, hot-plugged into the node VM that runs the pod. It enables the
+KubeSwift guest agent on every machine (`backend.swiftGuest.guestAgent`, installed
+from the seed disk at boot), runs the driver's controller plugin next to the
+cluster's VMs, and installs the node plugin and a default `kubeswift` StorageClass in
+the workload cluster with a ClusterResourceSet.
+
+```sh
+KUBESWIFT_CONTROL_PLANE_NETWORK=sec-net KUBESWIFT_WORKER_NETWORK=sec-net \
+KUBESWIFT_CSI_IMAGE=ghcr.io/kubeswift-io/kubeswift/kubeswift-csi:<kubeswift-version> \
+KUBESWIFT_CSI_STORAGE_CLASS=longhorn \
+clusterctl generate cluster my-cluster \
+  --infrastructure kubeswift-io --flavor tenant-csi \
+  --kubernetes-version v1.34.0 \
+  --control-plane-machine-count 1 \
+  --worker-machine-count 2 | kubectl apply -f -
+```
+
+Needs KubeSwift with volume hotplug enabled (`swiftGuest.volumeHotplug.enabled`) and
+the `kubeswift-csi` image, published from the first KubeSwift release after v0.30.2.
+`KUBESWIFT_CSI_STORAGE_CLASS` must provision Block volumes through CSI;
+`KUBESWIFT_CSI_ACCESS_MODE=ReadWriteMany` makes the volumes RWX on the management
+side. See KubeSwift's `docs/storage/tenant-csi.md`.
+
 ## Build
 
 ```sh

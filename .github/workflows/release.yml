@@ -3,7 +3,8 @@ name: Release
 # On a vX.Y.Z tag: build+push the manager image, then publish a draft GitHub release
 # carrying the assets clusterctl consumes — metadata.yaml,
 # infrastructure-components.yaml, and the cluster templates (the default flavor
-# plus cluster-template-multi-node.yaml, fetched by `--flavor multi-node`).
+# plus cluster-template-multi-node.yaml and cluster-template-tenant-csi.yaml,
+# fetched by `--flavor multi-node` / `--flavor tenant-csi`).
 on:
   push:
     tags:
@@ -55,3 +56,4 @@ jobs:
             infrastructure-components.yaml
             templates/cluster-template.yaml
             templates/cluster-template-multi-node.yaml
+            templates/cluster-template-tenant-csi.yaml
