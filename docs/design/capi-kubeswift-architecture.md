@@ -59,9 +59,13 @@ form the **workload cluster**. The workload cluster's API server is reached thro
 
 ## 4. License-clean boundary
 
-The provider is **Apache-2.0**; KubeSwift is **AGPL-3.0**. To keep the two
-codebases license-clean, the provider **never imports KubeSwift Go packages**. It
-talks to KubeSwift only through the Kubernetes API:
+The provider is **Apache-2.0**. The provider **never imports KubeSwift Go
+packages**. That started as a licence requirement: KubeSwift was **AGPL-3.0** until
+v0.26.0, which relicensed it under Apache-2.0 (kubeswift-io/kubeswift#959). The licence
+reason no longer applies; the boundary stays as a design choice. Without a Go
+dependency on KubeSwift, one provider build works across KubeSwift versions, and only
+the fields below are part of the contract. The provider talks to KubeSwift only through
+the Kubernetes API:
 
 - `SwiftGuest` is created/read/deleted as `unstructured.Unstructured` (or a minimal
   locally-defined typed struct) at GVK `swift.kubeswift.io/v1alpha1`, kind
@@ -187,7 +191,7 @@ All in group `infrastructure.cluster.x-k8s.io`, version `v1alpha1`.
 4. **KubeSwift required on the management cluster.** The VMs run where KubeSwift
    runs. Document this prerequisite; do not assume a separate infra cluster in v0.
 5. **SwiftGuest status shape coupling.** The provider reads `SwiftGuest` status by
-   JSON path (license-clean). Those paths are a coupling point; isolate them in one
+   JSON path (no Go import; see §4). Those paths are a coupling point; isolate them in one
    small mapping function so a KubeSwift status change is a one-file fix.
 6. **Network / IP reachability.** The workload API server endpoint and node IPs must
    be reachable from the management cluster's CAPI controllers. Works cleanly with

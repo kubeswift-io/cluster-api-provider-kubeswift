@@ -17,7 +17,7 @@ import (
 )
 
 // KubeSwift API kinds the SwiftGuest backend talks to via the unstructured client,
-// so this Apache-2.0 repo never imports KubeSwift's AGPL Go packages.
+// so this repo never imports KubeSwift's Go packages.
 var (
 	swiftGuestGVK = schema.GroupVersionKind{
 		Group: "swift.kubeswift.io", Version: "v1alpha1", Kind: "SwiftGuest",
