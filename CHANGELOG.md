@@ -6,35 +6,73 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v0.6.0] — 2026-12-11
+
+Built against **Cluster API v1.15.0** (v1beta2 contract). Requires KubeSwift v0.13.12
+or later (v0.15.0+ recommended), as v0.5.x; the new `tenant-csi` flavor needs
+KubeSwift **v0.31.0** or later. Adds a field to the KubeSwiftMachine and
+KubeSwiftMachineTemplate CRDs, hence a minor release.
+
 ### Added
-- `backend.swiftGuest.guestAgent.enabled` on KubeSwiftMachine(Template): enables
+- `backend.swiftGuest.guestAgent.enabled` on KubeSwiftMachine(Template) (#99): enables
   KubeSwift's in-guest agent on the machine's SwiftGuest (`spec.guestAgent`). The
   node's bootstrap must install it from the seed disk; the `tenant-csi` flavor does.
   Unset renders the SwiftGuest exactly as before.
-- `tenant-csi` cluster template flavor: `multi-node` plus KubeSwift's tenant CSI
+- `tenant-csi` cluster template flavor (#99): `multi-node` plus KubeSwift's tenant CSI
   driver `csi.kubeswift.io`. Workload-cluster PersistentVolumes come from the
   management cluster's storage, hot-plugged into the node VM. It installs the guest
   agent on every machine, runs the driver's controller plugin in the cluster's
   namespace (its Role: PVCs and SwiftVolumeAttachments there, SwiftGuests read),
   and installs the node plugin and a default `kubeswift` StorageClass in the
   workload cluster with a ClusterResourceSet. Needs KubeSwift with volume hotplug
-  enabled and the `kubeswift-csi` image (the first KubeSwift release after v0.30.2).
+  enabled and the `kubeswift-csi` image, published since KubeSwift v0.31.0.
 
 ### Fixed
-- `multi-node` flavor: a node could register with its node-local NAT address
+- `multi-node` flavor (#99): a node could register with its node-local NAT address
   instead of its routable one. The bootstrap restarts systemd-networkd and then looks
   for the address that is not on the default-route interface; a lookup inside the
   restart's window, before the default route came back, matched every address and
   took the NAT one. It now waits for the default route too.
 
 ### Dependencies
-- **Built against Cluster API v1.15.0**, with the versions it pins: controller-runtime
+- **Built against Cluster API v1.15.0** (#96), with the versions it pins: controller-runtime
   **v0.25.3** (from v0.24.1) and the Kubernetes libraries **v0.37.3** (from v0.36.7);
   envtest now runs Kubernetes 1.37. controller-tools **v0.23.0** (from v0.17.2), as
   Cluster API uses; the generated CRDs change only in their
   `controller-gen.kubebuilder.io/version` annotation. No code change was needed: the
   provider uses none of the packages v1.15 removes or moves, and only the v1beta2 API
   and contract. The e2e suite now installs Cluster API v1.15.0.
+- Indirect and test dependencies (#98): ginkgo v2.35.0, OpenTelemetry v1.48.0,
+  `golang.org/x/tools` v0.53.0, go-openapi/swag v0.29.3, genproto.
+
+### Compatibility
+- Checked against **KubeSwift v0.31.0**: the SwiftGuest and SwiftSeedProfile types
+  and CRDs, the SwiftGuest webhook and the launcher pod's labels (including
+  `swift.kubeswift.io/pool`) are byte-identical to v0.30.0. v0.31.0 is the first
+  release that publishes `ghcr.io/kubeswift-io/kubeswift/kubeswift-csi`, which the
+  `tenant-csi` flavor runs. The e2e suite now installs v0.31.0's CRDs.
+
+### Upgrade
+- **From v0.5.x:** upgrade in place (same `capks-system` namespace, same v1beta2
+  contract). Use clusterctl v1.15; upgrading every provider also moves Cluster API
+  itself to v1.15, the version this release is built and tested against:
+
+  ```bash
+  clusterctl upgrade plan
+  clusterctl upgrade apply --contract v1beta2
+  ```
+
+  or only this provider:
+
+  ```bash
+  clusterctl upgrade apply --infrastructure capks-system/kubeswift-io:v0.6.0
+  ```
+
+  The CRD change is additive: existing machines and templates, which don't set
+  `guestAgent`, render their SwiftGuests exactly as before, and running guests are
+  not touched. The `multi-node` bootstrap fix applies to machines created from the
+  regenerated template; existing nodes are unaffected.
+- **From v0.4.x or earlier:** see the v0.5.0 notes below.
 
 ## [v0.5.1] — 2026-11-30
 

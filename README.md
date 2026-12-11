@@ -34,15 +34,16 @@ keeps this codebase license-clean against KubeSwift's AGPL-3.0 core. See
 
 | Provider | Cluster API contract | Built against Cluster API | KubeSwift |
 |----------|----------------------|---------------------------|-----------|
+| v0.6.x | v1beta2 | v1.15 | v0.13.12 or later; v0.15.0+ recommended; `tenant-csi` flavor: v0.31.0+ |
 | v0.5.x | v1beta2 | v1.14 | v0.13.12 or later; v0.15.0+ recommended |
 | v0.4.x | v1beta2 | v1.14 | v0.13.12 or later; v0.15.0+ recommended |
 | v0.3.x | v1beta2 | v1.13 | v0.13.12 or later; v0.15.0+ recommended |
 | v0.2.x | v1beta2 | v1.13 | v0.13.x–v0.16.x |
 
-The KubeSwift column for v0.3.x through v0.5.x is checked against the KubeSwift API up to
-v0.30.0 (CRDs, admission and changelog; since v0.16.2 the SwiftGuest API only gained
+The KubeSwift column for v0.3.x through v0.6.x is checked against the KubeSwift API up to
+v0.31.0 (CRDs, admission and changelog; since v0.16.2 the SwiftGuest API only gained
 optional fields and the SwiftSeedProfile API is unchanged), and the e2e suite runs against
-v0.30.0's CRDs. v0.5.0 also runs against a live KubeSwift v0.30.0 on a development
+v0.31.0's CRDs. v0.5.0 also runs against a live KubeSwift v0.30.0 on a development
 management cluster.
 
 ## Install (clusterctl)
@@ -85,7 +86,7 @@ Or upgrade only this provider. `upgrade apply` takes `namespace/provider:version
 the bare name `init` takes:
 
 ```sh
-clusterctl upgrade apply --infrastructure capks-system/kubeswift-io:v0.5.1
+clusterctl upgrade apply --infrastructure capks-system/kubeswift-io:v0.6.0
 ```
 
 Read the release's [CHANGELOG](CHANGELOG.md) entry first: it lists the minimum KubeSwift
@@ -158,7 +159,7 @@ clusterctl generate cluster my-cluster \
 ```
 
 Needs KubeSwift with volume hotplug enabled (`swiftGuest.volumeHotplug.enabled`) and
-the `kubeswift-csi` image, published from the first KubeSwift release after v0.30.2.
+the `kubeswift-csi` image, published since KubeSwift v0.31.0.
 `KUBESWIFT_CSI_STORAGE_CLASS` must provision Block volumes through CSI;
 `KUBESWIFT_CSI_ACCESS_MODE=ReadWriteMany` makes the volumes RWX on the management
 side. See KubeSwift's `docs/storage/tenant-csi.md`.
