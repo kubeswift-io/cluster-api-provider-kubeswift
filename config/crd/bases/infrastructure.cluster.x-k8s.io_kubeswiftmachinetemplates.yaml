@@ -152,6 +152,20 @@ spec:
                                     - pcie
                                     type: string
                                 type: object
+                              guestAgent:
+                                description: |-
+                                  guestAgent enables KubeSwift's in-guest agent on this machine's VM
+                                  (SwiftGuest spec.guestAgent). KubeSwift adds a vsock device and drops the
+                                  agent binary onto the NoCloud seed disk; the node's bootstrap must install
+                                  and start it (the tenant-csi template flavor does, in preKubeadmCommands).
+
+                                  The KubeSwift tenant CSI driver (csi.kubeswift.io) needs it: a volume is
+                                  detached from a node only once the agent reports the disk no longer in use.
+                                properties:
+                                  enabled:
+                                    description: enabled turns the agent on.
+                                    type: boolean
+                                type: object
                               guestClassRef:
                                 description: |-
                                   guestClassRef names the cluster-scoped SwiftGuestClass that supplies the VM's

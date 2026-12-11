@@ -374,6 +374,11 @@ func renderSwiftGuest(req Request, cfg *infrav1.SwiftGuestBackend) *unstructured
 		// kubelet in seconds rather than sitting Pending.
 		spec["nodeName"] = cfg.NodeName
 	}
+	if cfg.GuestAgent != nil && cfg.GuestAgent.Enabled {
+		// The vsock agent KubeSwift's volume hotplug (and so the tenant CSI driver)
+		// asks whether a disk is still in use before detaching it.
+		spec["guestAgent"] = map[string]interface{}{"enabled": true}
+	}
 	if gpu := cfg.GPU; gpu != nil {
 		// Whole-device passthrough. KubeSwift owns the physical GPU: it binds the
 		// device to vfio-pci and passes it into the VM. Whatever shares or consumes
