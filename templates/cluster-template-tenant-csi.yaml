@@ -103,12 +103,15 @@ spec:
       # The routable node IP is the global IPv4 that is NOT on the default-route
       # interface (that one is the NAT primary). Wait for its DHCP lease, then pin
       # kubelet --node-ip to it and stash it for the postKubeadm apiserver patch.
+      # Wait for the default route as well: the networkd restart above briefly
+      # drops it, and with no default-route interface the filter matches every
+      # address, so the NAT one would be taken.
       - |
         for i in $$(seq 1 45); do
           DEFIF=$$(ip -4 route show default | awk '{print $$5; exit}')
           NIP=$$(ip -4 -o addr show scope global | awk -v d="$$DEFIF" '$$2 != d {print $$4}' \
                  | cut -d/ -f1 | head -1)
-          [ -n "$$NIP" ] && break
+          [ -n "$$DEFIF" ] && [ -n "$$NIP" ] && break
           sleep 2
         done
         if [ -z "$$NIP" ]; then
@@ -223,7 +226,7 @@ spec:
             DEFIF=$$(ip -4 route show default | awk '{print $$5; exit}')
             NIP=$$(ip -4 -o addr show scope global | awk -v d="$$DEFIF" '$$2 != d {print $$4}' \
                    | cut -d/ -f1 | head -1)
-            [ -n "$$NIP" ] && break
+            [ -n "$$DEFIF" ] && [ -n "$$NIP" ] && break
             sleep 2
           done
           if [ -z "$$NIP" ]; then
