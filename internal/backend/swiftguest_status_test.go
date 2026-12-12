@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -68,7 +69,7 @@ func TestGuestAddresses(t *testing.T) {
 	}
 }
 
-func TestUnresolvedMessage(t *testing.T) {
+func TestFalseConditionMessage(t *testing.T) {
 	g := newUnstructured(swiftGuestGVK)
 	g.Object["status"] = map[string]interface{}{
 		"phase": "Pending",
@@ -78,16 +79,79 @@ func TestUnresolvedMessage(t *testing.T) {
 				"message": "SwiftImage not found: ubuntu-nobel"},
 		},
 	}
-	msg, waiting := unresolvedMessage(g)
+	msg, waiting := falseConditionMessage(g, resolvedCondition)
 	if !waiting || msg != "SwiftImage not found: ubuntu-nobel" {
-		t.Fatalf("unresolvedMessage = %q, %v; want the Resolved message, true", msg, waiting)
+		t.Fatalf("falseConditionMessage = %q, %v; want the Resolved message, true", msg, waiting)
 	}
 
 	g.Object["status"].(map[string]interface{})["conditions"] = []interface{}{
 		map[string]interface{}{"type": resolvedCondition, "status": "True"},
 	}
-	if _, waiting := unresolvedMessage(g); waiting {
+	if _, waiting := falseConditionMessage(g, resolvedCondition); waiting {
 		t.Fatal("a Resolved=True guest is not waiting for references")
+	}
+}
+
+// A Failed guest's cause reaches the error, which the controller puts on the
+// KubeSwiftMachine's Ready condition: without it the machine says only that the
+// VM failed, and the reason is on the SwiftGuest.
+func TestReconcile_FailedGuestReportsCause(t *testing.T) {
+	const failed = "reported phase Failed"
+	cond := func(condType, status, reason, message string) interface{} {
+		return map[string]interface{}{"type": condType, "status": status, "reason": reason, "message": message}
+	}
+	resolved := cond(resolvedCondition, "True", "Resolved", "Resolution succeeded")
+	tests := []struct {
+		name       string
+		conditions []interface{}
+		want       string
+	}{
+		{
+			name: "launcher pod rejected by the kubelet, without a message",
+			conditions: []interface{}{
+				resolved,
+				cond("StorageReady", "True", "StorageReady", "Storage spec is ready"),
+				cond(podScheduledCondition, "False", "PodNotScheduled", "OutOfcpu: "),
+				cond("PortsProgrammed", "False", "PortsProgrammed", "DNAT rules installed by network-init"),
+			},
+			want: failed + ": OutOfcpu",
+		},
+		{
+			name: "launcher container exited, with a message",
+			conditions: []interface{}{
+				resolved,
+				cond(podScheduledCondition, "False", "PodNotScheduled", "Error: no space left on device"),
+			},
+			want: failed + ": Error: no space left on device",
+		},
+		{
+			name: "resolution failed, so there is no pod",
+			conditions: []interface{}{
+				cond(resolvedCondition, "False", "ResolutionFailed", "SwiftImage ubuntu-noble is Failed"),
+			},
+			want: failed + ": SwiftImage ubuntu-noble is Failed",
+		},
+		{
+			name:       "no condition says why",
+			conditions: []interface{}{resolved},
+			want:       failed,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req, cfg := testRenderRequest(nil, "")
+			req.Machine.Spec.Backend.SwiftGuest = cfg
+			guest := newUnstructured(swiftGuestGVK)
+			guest.SetNamespace(req.GuestNamespace)
+			guest.SetName(req.Machine.Name)
+			guest.Object["status"] = map[string]interface{}{"phase": "Failed", "conditions": tc.conditions}
+			b := &SwiftGuestBackend{Client: fake.NewClientBuilder().WithScheme(runtime.NewScheme()).WithObjects(guest).Build()}
+
+			_, err := b.Reconcile(context.Background(), req)
+			if err == nil || !strings.HasSuffix(err.Error(), tc.want) {
+				t.Fatalf("Reconcile error = %v; want it to end in %q", err, tc.want)
+			}
+		})
 	}
 }
 

@@ -10,8 +10,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - README **Machine options**: a table of every `spec.backend.swiftGuest` field,
   the `interfaces` admission rules, and an `interfaces` example. It also explains how
   the `multi-node` bootstrap chooses kubelet `--node-ip`.
+- README **Persistent volumes**: what deleting a `tenant-csi` cluster leaves in the
+  management cluster (its volumes' claims, stale SwiftVolumeAttachments and the CSI
+  controller's objects), and how to remove it.
 
 ### Changed
+- A KubeSwiftMachine whose VM failed now says why. Its `Ready` condition
+  (`VMFailed`) ends in the SwiftGuest's own cause, such as `reported phase Failed:
+  OutOfcpu`, instead of only `reported phase Failed`.
 - The README and the architecture doc no longer call KubeSwift AGPL-3.0: it moved to
   Apache-2.0 in v0.26.0. The provider still never imports KubeSwift's Go packages, now
   as a design choice: there is no Go dependency on KubeSwift, so one provider build
