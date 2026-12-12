@@ -5,6 +5,42 @@
 > (single-CP) does not provide that; this doc records why, the two network models that
 > do, the endpoint models, and the validation plan across the two lab substrates.
 
+> **Implemented.** The design below is history; this note records what shipped.
+>
+> - The chosen path, a node-local `nat` primary plus a routable secondary, shipped in
+>   v0.1.0 as `spec.backend.swiftGuest.nodeNetworkRef`.
+> - v0.1.1 added the `multi-node` template flavor, which sets `nodeNetworkRef` on both
+>   machine templates.
+> - v0.5.0 added `spec.backend.swiftGuest.interfaces`, the explicit multi-NIC form. A
+>   node-local primary with one routable secondary is equivalent to `nodeNetworkRef`.
+> - The "one boot step" is the flavor's `preKubeadmCommands`. It brings up every NIC
+>   that has no IPv4 address over DHCP (`UseRoutes=false`, `UseDNS=false`). It then
+>   pins kubelet `--node-ip` to the first global address not on the default-route
+>   interface, and on control-plane nodes points the apiserver `--advertise-address` at
+>   it too. No cloud controller manager is involved.
+> - The control-plane endpoint stays `mode: Service`: the primary is node-local, so the
+>   in-pod DNAT and the endpoint Service still reach the apiserver.
+>
+> **Validated on dev without OVN (2026-12-11; provider v0.6.0, KubeSwift v0.31.0,
+> Cluster API v1.15.0).** The setup was Model B's dev substrate, used as the *secondary*:
+> - each host had a Linux bridge with a VXLAN port, meshed to its peers by static FDB
+>   entries (VXLAN over routed L3, no multicast);
+> - a per-host bridge NAD (host-local IPAM, a disjoint range per host) was each
+>   machine's `nodeNetworkRef`.
+>
+> Results:
+> - The control plane and workers on different hosts registered with their mesh
+>   addresses.
+> - Cross-host pod traffic and cluster DNS worked under flannel.
+> - An `interfaces` machine (`mgmt` primary plus a `node` secondary) joined with its
+>   NAD address.
+>
+> One finding came out of this run: KubeSwift up to v0.31.0 DNATs a control-plane
+> guest's own traffic to port 6443 back into the guest, so `mode: Service` cannot run
+> `kubeadm init` without help (kubeswift-io/kubeswift#1051, fixed by #1052; see the
+> README's Compatibility section). The run used a manual workaround in each
+> control-plane launcher.
+
 ## Problem
 
 `spec.endpoint.mode: Service` puts each control-plane guest behind its launcher pod as

@@ -6,6 +6,31 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- README **Machine options**: a table of every `spec.backend.swiftGuest` field,
+  the `interfaces` admission rules, and an `interfaces` example. It also explains how
+  the `multi-node` bootstrap chooses kubelet `--node-ip`.
+
+### Changed
+- The README and the architecture doc no longer call KubeSwift AGPL-3.0: it moved to
+  Apache-2.0 in v0.26.0. The provider still never imports KubeSwift's Go packages, now
+  as a design choice: there is no Go dependency on KubeSwift, so one provider build
+  works across KubeSwift versions.
+- `docs/design/multi-node-networking.md` gains a status note:
+  - what shipped: `nodeNetworkRef`, the `multi-node` flavor and `interfaces`;
+  - the 2026-12-11 validation on a dev cluster without OVN, over a VXLAN-mesh bridge
+    NAD.
+
+### Notes
+- **Known issue with KubeSwift v0.31.0 and earlier**
+  ([kubeswift-io/kubeswift#1051](https://github.com/kubeswift-io/kubeswift/issues/1051)):
+  in `mode: Service`, `kubeadm init` times out at `upload-config`. KubeSwift DNATs a
+  control-plane guest's own traffic to its exposed port 6443 back into the guest, so
+  the guest cannot reach its endpoint Service. The fix
+  ([kubeswift-io/kubeswift#1052](https://github.com/kubeswift-io/kubeswift/pull/1052))
+  is merged and ships in the first KubeSwift release after v0.31.0. `mode: External`
+  does not hit it. Details are in the README's Compatibility section.
+
 ## [v0.6.0] — 2026-12-11
 
 Built against **Cluster API v1.15.0** (v1beta2 contract). Requires KubeSwift v0.13.12

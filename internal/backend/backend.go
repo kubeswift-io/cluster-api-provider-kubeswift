@@ -3,8 +3,9 @@
 // A KubeSwiftMachine's spec.backend selects a backend (today only SwiftGuest;
 // SwiftSandbox/SwiftSandboxPool are not node backends, ephemeral rootfs + no
 // cloud-init). Each backend creates, reconciles, and deletes its KubeSwift resource
-// through the Kubernetes API — never by importing KubeSwift's Go packages, so this
-// Apache-2.0 codebase stays clean against KubeSwift's AGPL-3.0 core — and maps the
+// through the Kubernetes API — never by importing KubeSwift's Go packages, so the
+// provider carries no Go dependency on KubeSwift (see
+// docs/design/capi-kubeswift-architecture.md §4) — and maps the
 // resource's state back onto the one Cluster API contract surface (providerID,
 // initialization.provisioned, addresses).
 package backend

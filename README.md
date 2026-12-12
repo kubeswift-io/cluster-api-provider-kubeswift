@@ -27,7 +27,9 @@ management cluster (core Cluster API + bootstrap + control-plane + THIS provider
 
 The provider is Apache-2.0 and talks to KubeSwift only through the Kubernetes API
 (the `swift.kubeswift.io` CRDs), never by importing KubeSwift's Go packages. That
-keeps this codebase license-clean against KubeSwift's AGPL-3.0 core. See
+boundary started as a licence requirement: KubeSwift was AGPL-3.0 until v0.26.0, which
+relicensed it under Apache-2.0. It is now a design choice: the provider has no Go
+dependency on KubeSwift and works across KubeSwift versions. See
 [`docs/design/capi-kubeswift-architecture.md`](docs/design/capi-kubeswift-architecture.md).
 
 ## Compatibility
@@ -44,7 +46,20 @@ The KubeSwift column for v0.3.x through v0.6.x is checked against the KubeSwift 
 v0.31.0 (CRDs, admission and changelog; since v0.16.2 the SwiftGuest API only gained
 optional fields and the SwiftSeedProfile API is unchanged), and the e2e suite runs against
 v0.31.0's CRDs. v0.5.0 also runs against a live KubeSwift v0.30.0 on a development
-management cluster.
+management cluster, and v0.6.0 has built real default and `multi-node` workload clusters
+on KubeSwift v0.31.0 and Cluster API v1.15.0 (with the workaround below).
+
+**Known issue: `mode: Service` needs a KubeSwift release after v0.31.0.** Up to and
+including v0.31.0, KubeSwift's port exposure DNATs *every* packet to an exposed port,
+including the guest's own outbound traffic, back into the guest
+([kubeswift-io/kubeswift#1051](https://github.com/kubeswift-io/kubeswift/issues/1051)).
+A control-plane machine exposes 6443 in `mode: Service`, so it cannot reach its own
+endpoint Service, and `kubeadm init` times out at `upload-config` (*could not bootstrap
+the admin user in file admin.conf ... context deadline exceeded*). The fix
+([kubeswift-io/kubeswift#1052](https://github.com/kubeswift-io/kubeswift/pull/1052)) is
+merged and ships in the first KubeSwift release after v0.31.0. Until then, use
+`mode: External` with an endpoint you provide: the provider exposes no port on the
+control-plane machine in that mode, so the bug does not apply.
 
 ## Install (clusterctl)
 
@@ -94,7 +109,8 @@ version and anything that changes on upgrade.
 
 Generate a workload cluster. `mode: Service` (the default in the shipped template)
 makes the provider mint the control-plane endpoint as a Service, so no OVN or VIP is
-required:
+required. On KubeSwift v0.31.0 or earlier it hits a KubeSwift bug; see the
+[known issue](#compatibility) under Compatibility.
 
 ```sh
 clusterctl generate cluster my-cluster \
@@ -163,6 +179,62 @@ the `kubeswift-csi` image, published since KubeSwift v0.31.0.
 `KUBESWIFT_CSI_STORAGE_CLASS` must provision Block volumes through CSI;
 `KUBESWIFT_CSI_ACCESS_MODE=ReadWriteMany` makes the volumes RWX on the management
 side. See KubeSwift's `docs/storage/tenant-csi.md`.
+
+## Machine options
+
+`spec.backend.swiftGuest` on a `KubeSwiftMachine` (or the `spec.template.spec` of a
+`KubeSwiftMachineTemplate`) maps onto the machine's SwiftGuest:
+
+| Field | What it does |
+|-------|--------------|
+| `imageRef` | The `SwiftImage` the VM boots from, in the machine's namespace. It must be Ready. |
+| `guestClassRef` | The cluster-scoped `SwiftGuestClass` that sizes the VM (CPU, memory, root disk). |
+| `storageClassName` | Overrides the root disk's StorageClass. Empty inherits the image's. |
+| `networkRef` | Puts the VM's **primary** interface on a NetworkAttachmentDefinition instead of the node-local network. |
+| `nodeNetworkRef` | Adds a **secondary**, routable interface for the node datapath, used by the `multi-node` flavor. The primary stays node-local, so the control-plane endpoint keeps working. |
+| `interfaces` | An explicit NIC list, for machines that need more than the two shapes above. Exclusive with `networkRef` and `nodeNetworkRef`. |
+| `nodeName` | Pins the VM to a named node of the management cluster, bypassing the scheduler. Cannot be combined with `gpu`. |
+| `gpu` | A whole passthrough GPU (`pcie` tier), allocated through DRA (`resourceClaimTemplateName`, recommended, or `resourceClaimName`) or KubeSwift's native `gpuProfileRef`. |
+| `guestAgent.enabled` | Turns on KubeSwift's in-guest agent. The node's bootstrap must install it from the seed disk, as the `tenant-csi` flavor does. |
+
+The API server checks `interfaces` when the object is applied:
+- exactly one interface sets `primary: true`, and it carries the default route, on its
+  `networkRef` or, without one, on the node-local network;
+- every other interface sets a `networkRef`;
+- names are unique, and there are at most 16 interfaces.
+
+KubeSwift gives a NAD's IP to at most one secondary interface, so further secondaries
+should use NADs without IPAM and be configured by the guest. For example, a worker with a
+node-local primary, a routable node interface and a storage interface:
+
+```yaml
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: KubeSwiftMachineTemplate
+metadata:
+  name: my-cluster-md-storage
+spec:
+  template:
+    spec:
+      backend:
+        type: SwiftGuest
+        swiftGuest:
+          imageRef: ubuntu-noble
+          guestClassRef: capi-worker
+          interfaces:
+            - name: mgmt
+              primary: true              # node-local; keeps the endpoint reachable
+            - name: node
+              networkRef: node-net       # NAD with IPAM: the routable node address
+            - name: storage
+              networkRef: storage-net    # NAD without IPAM, configured in the guest
+```
+
+`interfaces` with a node-local primary and one routable secondary is the explicit form of
+`nodeNetworkRef`, and the `multi-node` flavor's bootstrap handles both. It brings up
+every interface that has no address over DHCP, without taking routes or DNS from it. It
+then sets kubelet `--node-ip` to the first global address that is not on the
+default-route interface. With more than one addressed secondary, list the node interface
+first.
 
 ## Build
 
