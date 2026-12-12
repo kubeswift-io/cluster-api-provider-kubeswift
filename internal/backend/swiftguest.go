@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -167,13 +168,16 @@ func (b *SwiftGuestBackend) Reconcile(ctx context.Context, req Request) (Result,
 
 	phase, _, _ := unstructured.NestedString(guest.Object, "status", "phase")
 	if phase == "Failed" {
+		if cause := failureCause(guest); cause != "" {
+			return Result{}, fmt.Errorf("SwiftGuest %s/%s reported phase Failed: %s", req.GuestNamespace, req.Machine.Name, cause)
+		}
 		return Result{}, fmt.Errorf("SwiftGuest %s/%s reported phase Failed", req.GuestNamespace, req.Machine.Name)
 	}
 	addresses := guestAddresses(guest)
 	if phase != "Running" || len(addresses) == 0 {
 		// VM not running yet, or its address not yet discovered — requeue.
 		res := Result{Requeue: true}
-		if msg, waiting := unresolvedMessage(guest); waiting {
+		if msg, waiting := falseConditionMessage(guest, resolvedCondition); waiting {
 			res.WaitingReason = infrav1.VMWaitingForReferencesReason
 			res.WaitingMessage = fmt.Sprintf("SwiftGuest %s/%s is waiting for its references: %s",
 				req.GuestNamespace, req.Machine.Name, msg)
@@ -205,13 +209,27 @@ func guestAddresses(guest *unstructured.Unstructured) []clusterv1.MachineAddress
 	return []clusterv1.MachineAddress{{Type: clusterv1.MachineInternalIP, Address: address}}
 }
 
-// unresolvedMessage reports whether the SwiftGuest is held back by its Resolved
-// condition (a reference that is missing or not ready) and, if so, why.
-func unresolvedMessage(guest *unstructured.Unstructured) (string, bool) {
+// failureCause says why a Failed SwiftGuest failed, or "" if it does not say.
+// KubeSwift records it on Resolved when it never created the launcher pod (a
+// reference that failed, a host path it rejects), and otherwise on PodScheduled,
+// as "<pod reason>: <pod message>" of the failed launcher pod. The message can be
+// empty ("OutOfcpu: "), so the separator is trimmed.
+func failureCause(guest *unstructured.Unstructured) string {
+	for _, condType := range []string{resolvedCondition, podScheduledCondition} {
+		if msg, failed := falseConditionMessage(guest, condType); failed {
+			return strings.TrimRight(msg, ": ")
+		}
+	}
+	return ""
+}
+
+// falseConditionMessage reports whether the SwiftGuest's condition of the given
+// type is False and, if so, its message (or its reason, without a message).
+func falseConditionMessage(guest *unstructured.Unstructured, condType string) (string, bool) {
 	conds, _, _ := unstructured.NestedSlice(guest.Object, "status", "conditions")
 	for _, c := range conds {
 		cond, ok := c.(map[string]interface{})
-		if !ok || cond["type"] != resolvedCondition || cond["status"] != string(metav1.ConditionFalse) {
+		if !ok || cond["type"] != condType || cond["status"] != string(metav1.ConditionFalse) {
 			continue
 		}
 		msg, _ := cond["message"].(string)
@@ -470,6 +488,10 @@ const natBinding = "nat"
 // resolvedCondition is the SwiftGuest condition that says whether everything the
 // guest references exists and is ready (KubeSwift waits on it rather than failing).
 const resolvedCondition = "Resolved"
+
+// podScheduledCondition is the SwiftGuest condition that mirrors its launcher pod;
+// on a Failed guest it carries why that pod failed.
+const podScheduledCondition = "PodScheduled"
 
 // primaryIPScopePod is the SwiftGuest status.network.primaryIPScope of an address
 // private to the guest's launcher pod (KubeSwift v0.15.0+).

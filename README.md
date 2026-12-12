@@ -180,6 +180,30 @@ the `kubeswift-csi` image, published since KubeSwift v0.31.0.
 `KUBESWIFT_CSI_ACCESS_MODE=ReadWriteMany` makes the volumes RWX on the management
 side. See KubeSwift's `docs/storage/tenant-csi.md`.
 
+**Deleting a cluster does not delete its volumes.** Cluster API deletes the machines,
+but the volumes' claims and the flavor's CSI objects in the management cluster belong to
+no Cluster API object, so they stay. To delete the data too, delete the workload
+cluster's PersistentVolumeClaims first, while the driver can still detach them and
+delete their management-cluster claims. Then delete the cluster and the CSI objects:
+
+```sh
+kubectl delete cluster my-cluster -n my-namespace
+
+kubectl delete -n my-namespace \
+  deployment/my-cluster-csi-controller serviceaccount/my-cluster-csi-controller \
+  role/my-cluster-csi-controller rolebinding/my-cluster-csi-controller \
+  configmap/my-cluster-kubeswift-csi clusterresourceset/my-cluster-kubeswift-csi
+```
+
+If the cluster is already gone, its claims and stale `SwiftVolumeAttachment`s are still
+there, labelled with its name. List them, then delete them. **This destroys the data** if
+their StorageClass reclaims with `Delete`:
+
+```sh
+kubectl get swiftvolumeattachments,pvc -n my-namespace -l csi.kubeswift.io/cluster=my-cluster
+kubectl delete swiftvolumeattachments,pvc -n my-namespace -l csi.kubeswift.io/cluster=my-cluster
+```
+
 ## Machine options
 
 `spec.backend.swiftGuest` on a `KubeSwiftMachine` (or the `spec.template.spec` of a
